@@ -189,6 +189,46 @@ mod tests {
     }
 
     #[test]
+    fn newer_database_schema_is_rejected_without_changing_the_database() {
+        use crate::error::AppError;
+
+        let mut storage = Storage::in_memory().unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO schema_metadata (version, applied_at) VALUES (4, 'future-release')",
+                [],
+            )
+            .unwrap();
+        storage
+            .conn
+            .execute_batch("CREATE TABLE future_release_data (value TEXT NOT NULL);")
+            .unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO future_release_data (value) VALUES ('preserve me')",
+                [],
+            )
+            .unwrap();
+
+        let error = super::migrations::run(&mut storage.conn).unwrap_err();
+        assert!(matches!(
+            error,
+            AppError::Validation(message)
+                if message.contains("newer than the maximum supported version 3")
+        ));
+        assert_eq!(storage.schema_version().unwrap(), 4);
+        let preserved_value: String = storage
+            .conn
+            .query_row("SELECT value FROM future_release_data", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(preserved_value, "preserve me");
+    }
+
+    #[test]
     fn finishing_failure_is_atomic_bounded_and_does_not_overwrite_a_terminal_run() {
         use crate::error::AppError;
         let mut storage = Storage::in_memory().unwrap();
